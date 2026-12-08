@@ -10,6 +10,7 @@ Self-hosted · one command to install · automatic HTTPS · 2FA by default
 ![SQLite](https://img.shields.io/badge/SQLite-WAL-003b57?logo=sqlite&logoColor=white)
 ![Caddy](https://img.shields.io/badge/HTTPS-Caddy-1f88c0?logo=caddy&logoColor=white)
 ![ACRA](https://img.shields.io/badge/Android-ACRA-3ddc84?logo=android&logoColor=white)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
 [Quick start](#-quick-start) ·
 [Manage](#%EF%B8%8F-manage-your-server) ·
@@ -553,3 +554,9 @@ test/               node:test suite
 - **Times** are stored in UTC and shown in your browser's time zone.
 
 </details>
+
+---
+
+## 📄 License
+
+[MIT](LICENSE) — free to use, modify and self-host.
