@@ -266,8 +266,8 @@ write_env() {
   choose_port
   if [ -n "$DOMAIN" ]; then url="https://$DOMAIN"; else url="http://127.0.0.1:$PORT"; fi
   if [ ! -f "$ENV_FILE" ]; then
-    umask 027
-    cat >"$ENV_FILE" <<EOF
+    # (umask only inside this subshell: files written later, like Caddy's site file, must stay world-readable)
+    (umask 027; cat >"$ENV_FILE") <<EOF
 # CrashDash settings. Edit with: sudo crashdash config   (then: sudo crashdash restart)
 # Every option is documented in $APP_DIR/.env.example
 PUBLIC_URL=$url
@@ -376,9 +376,28 @@ EOF
   die "CrashDash did not start. See the log above (sudo crashdash logs)."
 }
 
+# caddy_as_service_user CMD... runs a caddy command as the user the Caddy service runs as,
+# so files it can't read are caught here (validating as root would pass and the reload would fail).
+caddy_as_service_user() {
+  if id caddy >/dev/null 2>&1; then
+    runuser -u caddy -- env HOME="$(getent passwd caddy | cut -d: -f6)" "$@"
+  else
+    "$@"
+  fi
+}
+
 configure_caddy() {
   [ "$USE_CADDY" -eq 1 ] || return 0
   step "Connecting Caddy to CrashDash"
+  touch "$CADDYFILE"
+  local backup had_site=0
+  backup="$(mktemp)"; cp -p "$CADDYFILE" "$backup"
+  [ -f "$CADDY_SITE" ] && had_site=1
+  # Puts the Caddyfile back exactly as it was, so the other sites on this server are never affected.
+  undo_caddy() {
+    cp -p "$backup" "$CADDYFILE"
+    if [ "$had_site" -eq 0 ]; then rm -f "$CADDY_SITE"; fi
+  }
   {
     echo "# Managed by the CrashDash installer. Re-run it to regenerate."
     if [ -n "$EMAIL" ]; then echo "# Let's Encrypt contact: $EMAIL"; fi
@@ -390,7 +409,7 @@ configure_caddy() {
     echo "	reverse_proxy 127.0.0.1:$PORT"
     echo "}"
   } >"$CADDY_SITE"
-  touch "$CADDYFILE"
+  chmod 0644 "$CADDY_SITE"
   # A fresh Caddy install ships a placeholder site on :80 — replace it; otherwise just add one import line.
   if grep -q 'root \* /usr/share/caddy' "$CADDYFILE" && ! grep -q '^import ' "$CADDYFILE"; then
     cp "$CADDYFILE" "$CADDYFILE.bak.$(date +%s)"
@@ -400,23 +419,32 @@ configure_caddy() {
     printf '\nimport %s\n' "$CADDY_SITE" >>"$CADDYFILE"
     info "Added 'import $CADDY_SITE' to $CADDYFILE (your other sites are untouched)"
   fi
-  caddy validate --config "$CADDYFILE" --adapter caddyfile >/tmp/crashdash-caddy.log 2>&1 || { cat /tmp/crashdash-caddy.log; die "Caddy config is invalid"; }
+  if ! caddy_as_service_user caddy validate --config "$CADDYFILE" --adapter caddyfile >/tmp/crashdash-caddy.log 2>&1; then
+    tail -n 5 /tmp/crashdash-caddy.log >&2
+    undo_caddy
+    die "Caddy rejected the config, so I put $CADDYFILE back as it was — nothing changed for your other sites. CrashDash itself is running on 127.0.0.1:$PORT."
+  fi
   systemctl enable --quiet caddy
-  if ! systemctl reload caddy 2>/dev/null && ! systemctl restart caddy 2>/dev/null; then
+  if systemctl is-active --quiet caddy; then
+    # Caddy is serving other sites: only ever reload it. (A failed restart would take all of them down.)
+    if ! systemctl reload caddy 2>/dev/null; then
+      journalctl -u caddy -n 10 --no-pager -o cat >&2 || true
+      undo_caddy
+      systemctl reload caddy 2>/dev/null || true
+      die "Caddy refused to reload, so I put $CADDYFILE back as it was — your other sites keep running. CrashDash itself is running on 127.0.0.1:$PORT."
+    fi
+  elif ! systemctl start caddy 2>/dev/null; then
     printf '\n%sCaddy log:%s\n' "$B" "$RST" >&2
     journalctl -u caddy -n 15 --no-pager -o cat >&2 || true
-    local p o busy=""
+    local p o
     for p in 80 443; do
       o="$(port_owner "$p" || true)"
-      if [ -n "$o" ] && [ "$o" != caddy ]; then warn "Port $p is already used by: $o"; busy=1; fi
+      if [ -n "$o" ] && [ "$o" != caddy ]; then warn "Port $p is already used by: $o"; fi
     done
-    if [ -n "$busy" ]; then
-      die "Caddy can't start because another web server uses ports 80/443. CrashDash itself is running on 127.0.0.1:$PORT.
-  Either stop that server, or keep it and re-run the installer with --no-caddy, then point $DOMAIN at 127.0.0.1:$PORT in it.
-  (To undo the Caddy change: sudo sed -i '\\#^import $CADDY_SITE\$#d' $CADDYFILE)"
-    fi
-    die "Caddy could not start — see its log above. CrashDash itself is running on 127.0.0.1:$PORT."
+    undo_caddy
+    die "Caddy could not start (see above), so I put $CADDYFILE back as it was. CrashDash itself is running on 127.0.0.1:$PORT."
   fi
+  rm -f "$backup"
   ok "Caddy serves https://$DOMAIN → 127.0.0.1:$PORT"
 }
 
