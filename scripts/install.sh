@@ -402,7 +402,21 @@ configure_caddy() {
   fi
   caddy validate --config "$CADDYFILE" --adapter caddyfile >/tmp/crashdash-caddy.log 2>&1 || { cat /tmp/crashdash-caddy.log; die "Caddy config is invalid"; }
   systemctl enable --quiet caddy
-  systemctl reload caddy 2>/dev/null || systemctl restart caddy
+  if ! systemctl reload caddy 2>/dev/null && ! systemctl restart caddy 2>/dev/null; then
+    printf '\n%sCaddy log:%s\n' "$B" "$RST" >&2
+    journalctl -u caddy -n 15 --no-pager -o cat >&2 || true
+    local p o busy=""
+    for p in 80 443; do
+      o="$(port_owner "$p" || true)"
+      if [ -n "$o" ] && [ "$o" != caddy ]; then warn "Port $p is already used by: $o"; busy=1; fi
+    done
+    if [ -n "$busy" ]; then
+      die "Caddy can't start because another web server uses ports 80/443. CrashDash itself is running on 127.0.0.1:$PORT.
+  Either stop that server, or keep it and re-run the installer with --no-caddy, then point $DOMAIN at 127.0.0.1:$PORT in it.
+  (To undo the Caddy change: sudo sed -i '\\#^import $CADDY_SITE\$#d' $CADDYFILE)"
+    fi
+    die "Caddy could not start — see its log above. CrashDash itself is running on 127.0.0.1:$PORT."
+  fi
   ok "Caddy serves https://$DOMAIN → 127.0.0.1:$PORT"
 }
 
