@@ -636,9 +636,11 @@ crashdash — manage CrashDash
   sudo crashdash unlock           clear a login lockout
 
   sudo crashdash backup           back up now (nightly backups run automatically)
-  crashdash backups               list backups
+  sudo crashdash backups          list backups
   sudo crashdash restore FILE     restore a backup
-  crashdash send-test --app ID --key KEY [--package com.x.y]   send a fake crash
+  sudo crashdash send-test --app ID --key KEY [--package com.x.y]   send a fake crash
+
+Every command with examples: https://github.com/nourddinak/crashdash/blob/main/COMMANDS.md
 EOF
     ;;
 esac

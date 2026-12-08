@@ -20,7 +20,8 @@ Self-hosted · one command to install · one-click updates · automatic HTTPS ·
 [Configuration](#%EF%B8%8F-configuration) ·
 [API](#-api) ·
 [Backups](#-backups--restore) ·
-[Troubleshooting](#-troubleshooting)
+[Troubleshooting](#-troubleshooting) ·
+[All commands](COMMANDS.md)
 
 </div>
 
@@ -140,7 +141,7 @@ cd /root && tar -xzf crashdash_linux_amd64.tar.gz && sudo bash install.sh --bina
 
 ## 🛠️ Manage your server
 
-The installer adds one command, `crashdash`, for everything:
+The installer adds one command, `crashdash`, for everything. **Every command with examples: [COMMANDS.md](COMMANDS.md).**
 
 | Command | What it does |
 |---|---|
