@@ -1,0 +1,72 @@
+# Every push to main is tested, built for Linux (amd64 + arm64) and published as a GitHub Release.
+# Installed servers see the new release in Settings → Updates and can update with one click.
+#
+# Release tags are v<VERSION>.<run number>, e.g. v1.0.17. Bump the VERSION file for a new minor/major.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - ".gitignore"
+      - ".gitattributes"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Pick the version
+        id: version
+        run: |
+          base="$(tr -d '[:space:]' < VERSION)"
+          [[ "$base" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "VERSION must look like 1.0"; exit 1; }
+          echo "tag=v${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            dir="build/crashdash_linux_${arch}"
+            mkdir -p "$dir"
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch \
+              go build -trimpath -ldflags "-s -w -X main.version=${TAG}" -o "$dir/crashdash" .
+            cp LICENSE README.md .env.example "$dir/"
+            tar -C "$dir" -czf "dist/crashdash_linux_${arch}.tar.gz" .
+          done
+          cp scripts/install.sh dist/install.sh
+          (cd dist && sha256sum *.tar.gz install.sh > checksums.txt)
+          cat dist/checksums.txt
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --title "CrashDash $TAG" \
+            --target "$GITHUB_SHA" \
+            --generate-notes \
+            --latest

@@ -3,22 +3,19 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/nourddinak/crashdash/main/scripts/install.sh | sudo bash -s -- --domain crash.example.com
 #
-# or from a copy of the project on the server:
-#
-#   sudo ./scripts/install.sh --domain crash.example.com
-#
-# It installs Node.js 22, CrashDash (in /opt/crashdash), a hardened systemd service, Caddy with
-# automatic HTTPS for your domain, the `crashdash` admin command, and asks you to create the owner account.
-# Re-running it updates CrashDash and keeps all data and settings.
+# It downloads the prebuilt CrashDash binary from the latest GitHub release (checksum-verified;
+# nothing is compiled on your server), installs a hardened systemd service, Caddy with automatic
+# HTTPS for your domain, one-click updates from the dashboard, the `crashdash` admin command,
+# and asks you to create the owner account. Re-running it is safe: data and settings are kept.
 #
 # Options:
 #   --domain NAME     domain pointing at this server (required unless --no-caddy)
 #   --email ADDRESS   email for Let's Encrypt expiry notices (optional)
 #   --no-caddy        don't install/configure Caddy (you run your own reverse proxy)
 #   --port N          local port for CrashDash (default: a random free port, only reachable from this machine)
-#   --repo URL        git repository to install from (default below, or CRASHDASH_REPO)
-#   --branch NAME     git branch or tag (default main)
-#   --source DIR      install from a local directory instead of git
+#   --version TAG     install this release, e.g. v1.0.12 (default: the latest release)
+#   --repo OWNER/NAME GitHub repository to download releases from (default below, or CRASHDASH_REPO)
+#   --binary FILE     install this crashdash binary instead of downloading one
 #   --no-admin        don't ask to create the owner account now
 #   --no-firewall     don't open ports 80/443 in ufw
 #   --uninstall       remove CrashDash (keeps data in /var/lib/crashdash and /etc/crashdash)
@@ -29,28 +26,29 @@
 
 set -Eeuo pipefail
 
-# >>> Change this to your repository after you push the project to GitHub <<<
-DEFAULT_REPO="https://github.com/nourddinak/crashdash.git"
+DEFAULT_REPO="nourddinak/crashdash"
 
-APP_NAME="crashdash"
 APP_USER="crashdash"
 APP_DIR="/opt/crashdash"
+BIN="$APP_DIR/crashdash"
 DATA_DIR="/var/lib/crashdash"
+UPDATE_DIR="$DATA_DIR/update"
 CONF_DIR="/etc/crashdash"
 ENV_FILE="$CONF_DIR/crashdash.env"
 SERVICE_FILE="/etc/systemd/system/crashdash.service"
+UPDATE_SERVICE="/etc/systemd/system/crashdash-update.service"
+UPDATE_PATH="/etc/systemd/system/crashdash-update.path"
 HELPER="/usr/local/bin/crashdash"
 CADDY_SITE="/etc/caddy/crashdash.caddy"
 CADDYFILE="/etc/caddy/Caddyfile"
-NODE_MAJOR=22
 
 DOMAIN=""
 EMAIL=""
 USE_CADDY=1
 PORT=""
 REPO="${CRASHDASH_REPO:-$DEFAULT_REPO}"
-BRANCH="main"
-SOURCE=""
+VERSION="latest"
+BINARY=""
 ASK_ADMIN=1
 FIREWALL=1
 UNINSTALL=0
@@ -74,7 +72,7 @@ has_tty() { [ -r /dev/tty ] && [ -w /dev/tty ] && (exec </dev/tty) 2>/dev/null; 
 # Read from the terminal even when the script itself arrives on stdin (curl | bash).
 ask() { local prompt="$1" var; printf '%s' "$prompt" >/dev/tty; IFS= read -r var </dev/tty || true; printf '%s' "$var"; }
 
-usage() { sed -n '2,32p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true; }
+usage() { sed -n '2,26p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true; }
 
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -83,9 +81,9 @@ parse_args() {
       --email) EMAIL="${2:-}"; shift 2 ;;
       --no-caddy) USE_CADDY=0; shift ;;
       --port) PORT="${2:-}"; shift 2 ;;
+      --version) VERSION="${2:-}"; shift 2 ;;
       --repo) REPO="${2:-}"; shift 2 ;;
-      --branch|--version) BRANCH="${2:-}"; shift 2 ;;
-      --source) SOURCE="${2:-}"; shift 2 ;;
+      --binary) BINARY="${2:-}"; shift 2 ;;
       --no-admin) ASK_ADMIN=0; shift ;;
       --no-firewall) FIREWALL=0; shift ;;
       --uninstall) UNINSTALL=1; shift ;;
@@ -97,25 +95,30 @@ parse_args() {
   if [ -n "$PORT" ]; then [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "--port must be a number between 1 and 65535"; fi
   DOMAIN="${DOMAIN#http://}"; DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN%%/*}"
   if [ -n "$DOMAIN" ] && ! [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then die "Invalid domain: $DOMAIN"; fi
-  # Running from a checkout? Use it as the source automatically.
-  if [ -z "$SOURCE" ] && [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
-    local here; here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-    if [ -f "$here/package.json" ] && grep -q '"name": "crashdash"' "$here/package.json"; then SOURCE="$here"; fi
-  fi
+  REPO="${REPO#https://github.com/}"; REPO="${REPO%.git}"; REPO="${REPO%/}"
+  [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--repo must look like owner/name"
+  [ "$VERSION" = latest ] || [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version must look like v1.0.12"
+  if [ -n "$BINARY" ]; then [ -f "$BINARY" ] || die "--binary $BINARY: file not found"; fi
 }
 
 preflight() {
   [ "$(id -u)" -eq 0 ] || die "Run as root (use sudo)."
   have systemctl || die "systemd is required."
   have apt-get || die "This installer supports Ubuntu/Debian (apt). On other systems follow the manual steps in README.md."
-  case "$(uname -m)" in x86_64|amd64|aarch64|arm64) ;; *) die "Unsupported CPU architecture: $(uname -m)" ;; esac
+  case "$(uname -m)" in
+    x86_64|amd64) ARCH=amd64 ;;
+    aarch64|arm64) ARCH=arm64 ;;
+    *) die "Unsupported CPU architecture: $(uname -m) (releases are built for amd64 and arm64)" ;;
+  esac
 }
 
 # ---- uninstall ----------------------------------------------------------------
 uninstall() {
   step "Removing CrashDash"
+  systemctl disable --now crashdash-update.path 2>/dev/null || true
   systemctl disable --now crashdash 2>/dev/null || true
-  rm -f "$SERVICE_FILE"; systemctl daemon-reload
+  rm -f "$SERVICE_FILE" "$UPDATE_SERVICE" "$UPDATE_PATH"; systemctl daemon-reload
+  systemctl reset-failed 'crashdash*' 2>/dev/null || true
   rm -f "$HELPER"
   rm -rf "$APP_DIR"
   if [ -f "$CADDY_SITE" ]; then
@@ -152,20 +155,14 @@ ask_domain() {
 install_packages() {
   step "Installing system packages"
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq ca-certificates curl gnupg git openssl tar >/dev/null
-  ok "Base packages ready"
-  local cur=0
-  if have node; then cur="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"; fi
-  if [ "$cur" -lt "$NODE_MAJOR" ]; then
-    info "Installing Node.js $NODE_MAJOR (NodeSource apt repository)"
-    install -d -m 0755 /etc/apt/keyrings
-    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
-    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" >/etc/apt/sources.list.d/nodesource.list
+  local need=()
+  for p in curl ca-certificates openssl tar; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
+  if [ "$USE_CADDY" -eq 1 ] && ! have caddy; then need+=(gnupg debian-keyring debian-archive-keyring apt-transport-https); fi
+  if [ "${#need[@]}" -gt 0 ]; then
     apt-get update -qq
-    apt-get install -y -qq nodejs >/dev/null
+    apt-get install -y -qq "${need[@]}" >/dev/null 2>&1 || apt-get install -y -qq curl ca-certificates openssl tar gnupg >/dev/null
   fi
-  ok "Node.js $(node -v)"
+  ok "Base packages ready (no compilers or runtimes needed)"
 }
 
 install_caddy() {
@@ -173,7 +170,6 @@ install_caddy() {
   step "Setting up Caddy (automatic HTTPS)"
   if ! have caddy; then
     info "Installing Caddy (official apt repository)"
-    apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https >/dev/null 2>&1 || true
     curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
     curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' >/etc/apt/sources.list.d/caddy-stable.list
     apt-get update -qq
@@ -188,46 +184,39 @@ create_user_and_dirs() {
     useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin "$APP_USER"
   fi
   install -d -m 0700 -o "$APP_USER" -g "$APP_USER" "$DATA_DIR" "$DATA_DIR/backups"
+  install -d -m 0700 -o "$APP_USER" -g "$APP_USER" "$UPDATE_DIR"
   install -d -m 0750 -o root -g "$APP_USER" "$CONF_DIR"
-  install -d -m 0755 "$APP_DIR"
+  install -d -m 0755 -o root -g root "$APP_DIR"
+  # Leftovers from the old Node.js version (CrashDash is a single binary now).
+  find "$APP_DIR" -mindepth 1 -maxdepth 1 ! -name 'crashdash' ! -name 'crashdash.prev' ! -name '.env.example' -exec rm -rf {} + 2>/dev/null || true
   ok "User $APP_USER, data in $DATA_DIR, settings in $CONF_DIR"
 }
 
-fetch_code() {
+install_binary() {
   step "Getting CrashDash"
-  if [ -n "$SOURCE" ]; then
-    [ -f "$SOURCE/package.json" ] || die "--source $SOURCE does not look like the CrashDash project"
-    if [ "$(cd "$SOURCE" && pwd)" != "$APP_DIR" ]; then
-      find "$APP_DIR" -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} +
-      tar -C "$SOURCE" --exclude=./node_modules --exclude=./data --exclude=./dist --exclude=./.env --exclude=./.git --exclude=./.claude -cf - . | tar -C "$APP_DIR" -xf -
-    fi
-    ok "Copied from $SOURCE"
+  local tmp; tmp="$(mktemp -d)"
+  if [ -n "$BINARY" ]; then
+    install -m 0755 "$BINARY" "$tmp/crashdash"
   else
-    [[ "$REPO" != *YOUR_GITHUB_USER* ]] || die "No repository set. Push CrashDash to GitHub and set DEFAULT_REPO in scripts/install.sh, or pass --repo URL / --source DIR."
-    if [ -d "$APP_DIR/.git" ]; then
-      git -C "$APP_DIR" fetch --quiet --tags origin
-      git -C "$APP_DIR" checkout --quiet "$BRANCH"
-      git -C "$APP_DIR" reset --quiet --hard "origin/$BRANCH" 2>/dev/null || git -C "$APP_DIR" reset --quiet --hard "$BRANCH"
-    else
-      rm -rf "$APP_DIR"
-      git clone --quiet --depth 1 --branch "$BRANCH" "$REPO" "$APP_DIR"
-    fi
-    ok "Checked out $BRANCH ($(git -C "$APP_DIR" rev-parse --short HEAD))"
+    local base asset="crashdash_linux_${ARCH}.tar.gz"
+    if [ "$VERSION" = latest ]; then base="https://github.com/$REPO/releases/latest/download"
+    else base="https://github.com/$REPO/releases/download/$VERSION"; fi
+    info "Downloading $asset ($VERSION) from github.com/$REPO"
+    curl -fsSL --retry 3 -o "$tmp/$asset" "$base/$asset" \
+      || die "Could not download $base/$asset. Has a release been published yet? (GitHub → Actions → Release)"
+    curl -fsSL --retry 3 -o "$tmp/checksums.txt" "$base/checksums.txt" || die "Could not download checksums.txt"
+    (cd "$tmp" && grep -E "^[0-9a-f]{64} [ *]$asset$" checksums.txt | sha256sum -c --status) || die "Checksum mismatch for $asset — download corrupted or tampered with."
+    ok "Checksum verified"
+    tar -C "$tmp" -xzf "$tmp/$asset" ./crashdash ./.env.example 2>/dev/null || tar -C "$tmp" -xzf "$tmp/$asset"
+    [ -f "$tmp/.env.example" ] && install -m 0644 "$tmp/.env.example" "$APP_DIR/.env.example"
   fi
-}
-
-build_app() {
-  step "Building (this takes a minute)"
-  cd "$APP_DIR"
-  if ! npm ci --no-audit --no-fund --loglevel=error >/tmp/crashdash-npm.log 2>&1; then
-    info "Prebuilt native modules not available — installing build tools and retrying"
-    apt-get install -y -qq build-essential python3 >/dev/null
-    npm ci --no-audit --no-fund --loglevel=error >/tmp/crashdash-npm.log 2>&1 || { cat /tmp/crashdash-npm.log; die "npm install failed"; }
-  fi
-  npm run build --silent >/tmp/crashdash-build.log 2>&1 || { cat /tmp/crashdash-build.log; die "Build failed"; }
-  npm prune --omit=dev --no-audit --no-fund --loglevel=error >/dev/null 2>&1 || true
-  chown -R root:root "$APP_DIR"
-  ok "Built"
+  chmod 0755 "$tmp/crashdash" 2>/dev/null || die "The release has no crashdash binary."
+  local v; v="$("$tmp/crashdash" version 2>/dev/null)" || die "The downloaded binary does not run on this machine."
+  if [ -f "$BIN" ] && ! cmp -s "$BIN" "$tmp/crashdash"; then cp -p "$BIN" "$BIN.prev"; fi
+  install -m 0755 -o root -g root "$tmp/crashdash" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+  rm -rf "$tmp"
+  INSTALLED_VERSION="$v"
+  ok "CrashDash $v installed in $BIN"
 }
 
 # True when something is already listening on 127.0.0.1/0.0.0.0/:: at that TCP port.
@@ -266,6 +255,11 @@ choose_port() {
   die "Could not find a free port. Pass one with --port N."
 }
 
+# set_env KEY VALUE — update or append a line in the env file.
+set_env() {
+  if grep -q "^$1=" "$ENV_FILE"; then sed -i "s#^$1=.*#$1=$2#" "$ENV_FILE"; else printf '%s=%s\n' "$1" "$2" >>"$ENV_FILE"; fi
+}
+
 write_env() {
   step "Writing settings"
   local url
@@ -289,21 +283,28 @@ RETENTION_DAYS=90
 BACKUP_KEEP=14
 BACKUP_HOUR=3
 LOG_LEVEL=info
+# Updates: the dashboard checks this GitHub repository for new releases and installs them on request.
+UPDATE_REPO=$REPO
+UPDATE_CHECK=true
+UPDATER=systemd
 EOF
     chown root:"$APP_USER" "$ENV_FILE"; chmod 0640 "$ENV_FILE"
     ok "Created $ENV_FILE (new encryption key generated)"
   else
-    # Keep the existing file (and its encryption key); only update the address and port.
-    if [ -n "$DOMAIN" ]; then sed -i "s#^PUBLIC_URL=.*#PUBLIC_URL=$url#" "$ENV_FILE"; fi
-    sed -i "s#^PORT=.*#PORT=$PORT#" "$ENV_FILE"
+    # Keep the existing file (and its encryption key); only update the address, port and updater.
+    if [ -n "$DOMAIN" ]; then set_env PUBLIC_URL "$url"; fi
+    set_env PORT "$PORT"
+    set_env UPDATE_REPO "$REPO"
+    set_env UPDATER systemd
+    grep -q '^UPDATE_CHECK=' "$ENV_FILE" || set_env UPDATE_CHECK true
     ok "Kept existing settings in $ENV_FILE"
   fi
   PORT="$(sed -n 's/^PORT=//p' "$ENV_FILE" | head -n1)"
   ok "CrashDash will listen on 127.0.0.1:$PORT"
 }
 
-write_service() {
-  step "Installing the systemd service"
+write_services() {
+  step "Installing the systemd services"
   cat >"$SERVICE_FILE" <<EOF
 [Unit]
 Description=CrashDash crash dashboard
@@ -314,10 +315,9 @@ Wants=network-online.target
 Type=simple
 User=$APP_USER
 Group=$APP_USER
-WorkingDirectory=$APP_DIR
+WorkingDirectory=$DATA_DIR
 EnvironmentFile=$ENV_FILE
-Environment=NODE_ENV=production
-ExecStart=$(command -v node) $APP_DIR/dist/index.js
+ExecStart=$BIN --env $ENV_FILE serve
 Restart=always
 RestartSec=3
 
@@ -340,8 +340,32 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 EOF
+  # One-click updates: the dashboard drops the wanted version into $UPDATE_DIR/request;
+  # this watcher runs the updater (as root) which only installs a newer, checksum-verified release.
+  cat >"$UPDATE_PATH" <<EOF
+[Unit]
+Description=Watch for CrashDash update requests from the dashboard
+
+[Path]
+PathExists=$UPDATE_DIR/request
+Unit=crashdash-update.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  cat >"$UPDATE_SERVICE" <<EOF
+[Unit]
+Description=Update CrashDash to a newer release
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$HELPER update --from-request
+TimeoutStartSec=15min
+EOF
   systemctl daemon-reload
   systemctl enable --quiet crashdash
+  systemctl enable --quiet --now crashdash-update.path
   systemctl restart crashdash
   local i
   for i in $(seq 1 30); do
@@ -412,20 +436,109 @@ install_helper() {
 #!/usr/bin/env bash
 # crashdash — manage your CrashDash install. Run `crashdash help`.
 set -euo pipefail
-APP_DIR=/opt/crashdash; DATA_DIR=/var/lib/crashdash; ENV_FILE=/etc/crashdash/crashdash.env; APP_USER=crashdash
+APP_DIR=/opt/crashdash; BIN=/opt/crashdash/crashdash; DATA_DIR=/var/lib/crashdash
+UPDATE_DIR=/var/lib/crashdash/update; ENV_FILE=/etc/crashdash/crashdash.env; APP_USER=crashdash
 need_root() { [ "$(id -u)" -eq 0 ] || { echo "Run with sudo: sudo crashdash $*"; exit 1; }; }
-run_cli() { cd "$APP_DIR" && runuser -u "$APP_USER" -- node --env-file="$ENV_FILE" "$APP_DIR/dist/cli/$1.js" "${@:2}"; }
-port() { sed -n 's/^PORT=//p' "$ENV_FILE" | head -n1; }
-url() { sed -n 's/^PUBLIC_URL=//p' "$ENV_FILE" | head -n1; }
-health() { curl -fsS "http://127.0.0.1:$(port)/healthz" >/dev/null 2>&1; }
+run_cli() { (cd "$DATA_DIR" && runuser -u "$APP_USER" -- "$BIN" --env "$ENV_FILE" "$@"); }
+setting() { sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | head -n1; }
+port() { setting PORT; }
+url() { setting PUBLIC_URL; }
+health() { curl -fsS --max-time 3 "http://127.0.0.1:$(port)/healthz" 2>/dev/null; }
+
+# ---- updates ------------------------------------------------------------------
+# Status for the dashboard's progress bar (messages are plain text without quotes).
+status() {
+  [ -d "$UPDATE_DIR" ] || return 0
+  local tmp; tmp="$(mktemp "$UPDATE_DIR/.status.XXXXXX")"
+  printf '{"state":"%s","from":"%s","to":"%s","message":"%s","at":%s}\n' "$1" "$FROM" "$TO" "$2" "$(date +%s)" >"$tmp"
+  chown -h "$APP_USER:$APP_USER" "$tmp"; chmod 0640 "$tmp"
+  mv -f "$tmp" "$UPDATE_DIR/status.json"
+}
+say() { echo "$*"; [ -n "${TO:-}" ] && status running "$*" || true; }
+fail_update() { echo "Update failed: $*" >&2; status failed "$*"; exit 1; }
+# newer A B: true when version A > version B (vX.Y.Z)
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "${1#v}" "${2#v}" | sort -V | tail -n1)" = "${1#v}" ]; }
+valid_tag() { [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+arch() { case "$(uname -m)" in x86_64|amd64) echo amd64 ;; aarch64|arm64) echo arm64 ;; *) echo unknown ;; esac; }
+latest_tag() {
+  curl -fsSL --max-time 15 -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$1/releases/latest" \
+    | grep -o '"tag_name": *"[^"]*"' | head -n1 | sed 's/.*"\(v[^"]*\)"$/\1/'
+}
+
+do_update() {
+  local from_request=0 tag="" repo cur
+  if [ "${1:-}" = "--from-request" ]; then
+    from_request=1
+    local req="$UPDATE_DIR/request"
+    [ -e "$req" ] || exit 0
+    # The request is written by the (unprivileged) web app: read a few bytes of a regular file only.
+    if [ -f "$req" ] && [ ! -L "$req" ]; then tag="$(head -c 64 -- "$req" | tr -d '[:space:]')"; fi
+    rm -f -- "$req"
+  else
+    tag="${1:-latest}"
+  fi
+  repo="$(setting UPDATE_REPO)"; repo="${repo:-nourddinak/crashdash}"
+  [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Bad UPDATE_REPO in $ENV_FILE"; exit 1; }
+  cur="$("$BIN" version 2>/dev/null || echo unknown)"
+  FROM="$cur"; TO=""
+  if [ "$tag" = latest ]; then
+    echo "Checking github.com/$repo for the latest release…"
+    tag="$(latest_tag "$repo")" || true
+    valid_tag "$tag" || { echo "Could not find the latest release of $repo."; exit 1; }
+  fi
+  if ! valid_tag "$tag"; then FROM="$cur"; TO="?"; fail_update "invalid version requested"; fi
+  TO="$tag"
+  if [ "$tag" = "$cur" ]; then echo "Already up to date ($cur)."; status done "Already up to date"; exit 0; fi
+  # Requests from the dashboard may only move forward; from the command line you can pick any release.
+  if [ "$from_request" -eq 1 ] && valid_tag "$cur" && ! newer "$tag" "$cur"; then fail_update "$tag is not newer than $cur"; fi
+  if [ "$from_request" -eq 0 ] && valid_tag "$cur" && ! newer "$tag" "$cur"; then echo "Note: $tag is older than $cur (downgrade)."; fi
+
+  local a asset base tmp
+  a="$(arch)"; [ "$a" != unknown ] || fail_update "unsupported CPU $(uname -m)"
+  asset="crashdash_linux_${a}.tar.gz"; base="https://github.com/$repo/releases/download/$tag"
+  tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+  say "Downloading $tag"
+  curl -fsSL --retry 3 --max-time 300 -o "$tmp/$asset" "$base/$asset" || fail_update "download failed"
+  curl -fsSL --retry 3 --max-time 60 -o "$tmp/checksums.txt" "$base/checksums.txt" || fail_update "checksums.txt download failed"
+  say "Verifying checksum"
+  (cd "$tmp" && grep -E "^[0-9a-f]{64} [ *]$asset$" checksums.txt | sha256sum -c --status) || fail_update "checksum mismatch"
+  mkdir "$tmp/x" && tar -C "$tmp/x" -xzf "$tmp/$asset" || fail_update "could not unpack the release"
+  chmod 0755 "$tmp/x/crashdash" 2>/dev/null || fail_update "the release has no crashdash binary"
+  [ "$("$tmp/x/crashdash" version 2>/dev/null)" = "$tag" ] || fail_update "the downloaded binary is not $tag"
+
+  say "Backing up the database"
+  run_cli backup >/dev/null || fail_update "backup failed, nothing was changed"
+
+  say "Installing $tag"
+  cp -p "$BIN" "$BIN.prev"
+  install -m 0755 -o root -g root "$tmp/x/crashdash" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+  [ -f "$tmp/x/.env.example" ] && install -m 0644 "$tmp/x/.env.example" "$APP_DIR/.env.example"
+  say "Restarting"
+  systemctl restart crashdash || true
+  local i
+  for i in $(seq 1 30); do
+    if health | grep -q "\"version\":\"$tag\""; then
+      echo "Updated ✓ $cur → $tag (previous binary kept as $BIN.prev)"
+      status done "Updated to $tag"
+      exit 0
+    fi
+    sleep 1
+  done
+  echo "The new version did not become healthy — rolling back to $cur" >&2
+  mv -f "$BIN.prev" "$BIN"
+  systemctl restart crashdash || true
+  fail_update "$tag did not start, rolled back to $cur (see: crashdash logs)"
+}
+
 cmd="${1:-help}"; shift || true
 case "$cmd" in
   status)
-    systemctl --no-pager status crashdash | head -n 5
-    if health; then echo "Health: OK"; else echo "Health: NOT responding"; fi
-    echo "URL:    $(url)" ;;
+    systemctl --no-pager status crashdash | head -n 5 || true
+    if h="$(health)"; then echo "Health:  OK $h"; else echo "Health:  NOT responding"; fi
+    echo "URL:     $(url)"
+    echo "Version: $("$BIN" version)" ;;
   logs) journalctl -u crashdash -f -n "${1:-100}" ;;
-  restart) need_root restart; systemctl restart crashdash; sleep 2; health && echo "Restarted ✓" || echo "Not healthy — check: crashdash logs" ;;
+  restart) need_root restart; systemctl restart crashdash; sleep 2; health >/dev/null && echo "Restarted ✓" || echo "Not healthy — check: crashdash logs" ;;
   stop|start) need_root "$cmd"; systemctl "$cmd" crashdash ;;
   url) url ;;
   config) need_root config; "${EDITOR:-nano}" "$ENV_FILE"; echo "Apply changes with: sudo crashdash restart" ;;
@@ -446,41 +559,34 @@ case "$cmd" in
     rm -f "$DATA_DIR/crashdash.db-wal" "$DATA_DIR/crashdash.db-shm"
     install -m 0600 -o "$APP_USER" -g "$APP_USER" "$f" "$DATA_DIR/crashdash.db"
     systemctl start crashdash; sleep 2
-    health && echo "Restored ✓ (previous DB saved as crashdash.db.before-restore-$ts)" || echo "Started but not healthy — check: crashdash logs" ;;
-  update)
-    need_root update
-    if [ ! -d "$APP_DIR/.git" ]; then echo "Installed from a local copy: copy the new version to the server and run  sudo ./scripts/install.sh  again."; exit 1; fi
-    echo "Backing up first…"; run_cli backup
-    old=$(git -C "$APP_DIR" rev-parse HEAD)
-    branch=$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD)
-    git -C "$APP_DIR" fetch --quiet origin "$branch"
-    new=$(git -C "$APP_DIR" rev-parse "origin/$branch")
-    if [ "$old" = "$new" ]; then echo "Already up to date ($(git -C "$APP_DIR" rev-parse --short HEAD))."; exit 0; fi
-    rebuild() { cd "$APP_DIR" && npm ci --no-audit --no-fund --loglevel=error >/dev/null && npm run build --silent >/dev/null && npm prune --omit=dev --loglevel=error >/dev/null; }
-    git -C "$APP_DIR" reset --quiet --hard "$new"
-    if rebuild && systemctl restart crashdash && sleep 3 && health; then
-      echo "Updated ✓ $(git -C "$APP_DIR" rev-parse --short "$old") → $(git -C "$APP_DIR" rev-parse --short "$new")"
-    else
-      echo "Update failed — rolling back to $(git -C "$APP_DIR" rev-parse --short "$old")"
-      git -C "$APP_DIR" reset --quiet --hard "$old"; rebuild; systemctl restart crashdash
-      exit 1
-    fi ;;
-  send-test) run_cli send-test-report --url "http://127.0.0.1:$(port)" "$@" ;;
-  version) git -C "$APP_DIR" log -1 --format='%h %cd' --date=short 2>/dev/null || echo "local copy"; node -v ;;
+    health >/dev/null && echo "Restored ✓ (previous DB saved as crashdash.db.before-restore-$ts)" || echo "Started but not healthy — check: crashdash logs" ;;
+  update) need_root update; do_update "$@" ;;
+  rollback)
+    need_root rollback
+    [ -f "$BIN.prev" ] || { echo "No previous version to roll back to."; exit 1; }
+    cur="$("$BIN" version)"; mv -f "$BIN" "$BIN.rollback"; mv -f "$BIN.prev" "$BIN"; mv -f "$BIN.rollback" "$BIN.prev"
+    systemctl restart crashdash; sleep 2
+    echo "Rolled back $cur → $("$BIN" version)" ;;
+  send-test) run_cli send-test --url "http://127.0.0.1:$(port)" "$@" ;;
+  version) "$BIN" version ;;
   uninstall)
     need_root uninstall
     echo "Run the installer with --uninstall (add --purge to delete data):"
-    echo "  sudo bash /opt/crashdash/scripts/install.sh --uninstall" ;;
+    echo "  curl -fsSL https://raw.githubusercontent.com/$(setting UPDATE_REPO)/main/scripts/install.sh | sudo bash -s -- --uninstall" ;;
   help|*)
     cat <<'EOF'
 crashdash — manage CrashDash
 
-  crashdash status            service state, health and URL
+  crashdash status            service state, health, URL and version
   crashdash logs [N]          follow the log (last N lines first)
   crashdash url               print the dashboard address
+  crashdash version           print the installed version
   sudo crashdash restart      restart the service (also: start, stop)
   sudo crashdash config       edit settings (/etc/crashdash/crashdash.env)
-  sudo crashdash update       back up, pull the latest version, rebuild, restart (auto-rollback on failure)
+
+  sudo crashdash update [vX.Y.Z]  back up, install the latest (or given) release, restart; auto-rollback on failure
+  sudo crashdash rollback         go back to the previously installed version
+  (You can also update with one click in the dashboard: Settings → Updates.)
 
   sudo crashdash create-admin     create the owner account
   sudo crashdash reset-password   set a new password
@@ -500,15 +606,11 @@ HELPER_EOF
 }
 
 maybe_create_admin() {
-  local has_owner
-  has_owner="$(cd "$APP_DIR" && runuser -u "$APP_USER" -- node --env-file="$ENV_FILE" -e "
-    import('./dist/db.js').then(m => { const db = m.openDb(process.env.DATA_DIR + '/crashdash.db');
-      console.log(db.prepare('SELECT count(*) AS n FROM users').get().n); db.close(); })" 2>/dev/null || echo 0)"
-  if [ "$has_owner" != "0" ]; then ADMIN_STATE="exists"; return 0; fi
+  if (cd "$DATA_DIR" && runuser -u "$APP_USER" -- "$BIN" --env "$ENV_FILE" owner-exists >/dev/null 2>&1); then ADMIN_STATE="exists"; return 0; fi
   if [ "$ASK_ADMIN" -eq 1 ] && has_tty; then
     step "Create your owner account"
     info "Pick a username and a strong password (12+ characters). 2FA is set up at your first login."
-    (cd "$APP_DIR" && runuser -u "$APP_USER" -- node --env-file="$ENV_FILE" "$APP_DIR/dist/cli/create-admin.js" </dev/tty >/dev/tty 2>&1) && ADMIN_STATE="created" || ADMIN_STATE="todo"
+    (cd "$DATA_DIR" && runuser -u "$APP_USER" -- "$BIN" --env "$ENV_FILE" create-admin </dev/tty >/dev/tty 2>&1) && ADMIN_STATE="created" || ADMIN_STATE="todo"
   else
     ADMIN_STATE="todo"
   fi
@@ -517,7 +619,7 @@ maybe_create_admin() {
 summary() {
   local url; url="$(sed -n 's/^PUBLIC_URL=//p' "$ENV_FILE" | head -n1)"
   printf '\n%s┌──────────────────────────────────────────────────────────┐%s\n' "$GRN" "$RST"
-  printf '%s│%s  %sCrashDash is installed ✓%s\n' "$GRN" "$RST" "$B" "$RST"
+  printf '%s│%s  %sCrashDash %s is installed ✓%s\n' "$GRN" "$RST" "$B" "${INSTALLED_VERSION:-}" "$RST"
   printf '%s└──────────────────────────────────────────────────────────┘%s\n' "$GRN" "$RST"
   printf '\n  Dashboard:   %s%s%s\n' "$B" "$url" "$RST"
   if [ "$USE_CADDY" -eq 1 ]; then
@@ -530,6 +632,7 @@ summary() {
     exists)  printf '  Account:     already set up\n' ;;
     *)       printf '  Account:     %ssudo crashdash create-admin%s   ← do this next\n' "$YLW" "$RST" ;;
   esac
+  printf '  Updates:     one click in Settings → Updates (or: sudo crashdash update)\n'
   printf '  Settings:    %s\n' "$ENV_FILE"
   printf '  Data:        %s (nightly backups in %s/backups)\n' "$DATA_DIR" "$DATA_DIR"
   printf '  Manage:      crashdash help   (status, logs, update, backup, restore…)\n'
@@ -545,11 +648,10 @@ main() {
   install_packages
   install_caddy
   create_user_and_dirs
-  fetch_code
-  build_app
+  install_binary
   write_env
-  write_service
   install_helper
+  write_services
   configure_caddy
   open_firewall
   check_dns

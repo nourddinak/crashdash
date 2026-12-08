@@ -1,16 +1,19 @@
-# /etc/systemd/system/crashdash.service
+# /etc/systemd/system/crashdash.service — what the installer sets up (scripts/install.sh).
+# Only needed for a manual install: put the binary in /opt/crashdash and the settings in
+# /etc/crashdash/crashdash.env (see .env.example).
 [Unit]
 Description=CrashDash crash dashboard
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
 User=crashdash
 Group=crashdash
-WorkingDirectory=/opt/crashdash
-EnvironmentFile=/opt/crashdash/.env
-ExecStart=/usr/bin/node /opt/crashdash/dist/index.js
-Restart=on-failure
+WorkingDirectory=/var/lib/crashdash
+EnvironmentFile=/etc/crashdash/crashdash.env
+ExecStart=/opt/crashdash/crashdash --env /etc/crashdash/crashdash.env serve
+Restart=always
 RestartSec=3
 
 # Hardening
@@ -19,7 +22,7 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/opt/crashdash/data
+ReadWritePaths=/var/lib/crashdash
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

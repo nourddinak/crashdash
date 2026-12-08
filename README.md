@@ -3,10 +3,11 @@
 # 🐞 CrashDash
 
 **Your own private crash dashboard for Android apps.**<br>
-Self-hosted · one command to install · automatic HTTPS · 2FA by default
+Self-hosted · one command to install · one-click updates · automatic HTTPS · 2FA by default
 
-![Node 22+](https://img.shields.io/badge/node-22%2B-3c873a?logo=node.js&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
+[![Release](https://img.shields.io/github/v/release/nourddinak/crashdash?color=7c3aed)](https://github.com/nourddinak/crashdash/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/nourddinak/crashdash/release.yml?label=build)](https://github.com/nourddinak/crashdash/actions/workflows/release.yml)
+![Go](https://img.shields.io/badge/Go-single%20binary-00add8?logo=go&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-WAL-003b57?logo=sqlite&logoColor=white)
 ![Caddy](https://img.shields.io/badge/HTTPS-Caddy-1f88c0?logo=caddy&logoColor=white)
 ![ACRA](https://img.shields.io/badge/Android-ACRA-3ddc84?logo=android&logoColor=white)
@@ -15,6 +16,7 @@ Self-hosted · one command to install · automatic HTTPS · 2FA by default
 [Quick start](#-quick-start) ·
 [Manage](#%EF%B8%8F-manage-your-server) ·
 [Connect an app](#-connect-an-android-app) ·
+[Updates](#-updates) ·
 [Configuration](#%EF%B8%8F-configuration) ·
 [API](#-api) ·
 [Backups](#-backups--restore) ·
@@ -35,7 +37,8 @@ Self-hosted · one command to install · automatic HTTPS · 2FA by default
 | 📊 **Dashboard** | Crash trends, top issues, devices, Android versions, app versions, affected users |
 | 🤖 **AI setup prompt** | "Add app" gives you a ready prompt to paste into your coding agent — it wires up ACRA, the mapping upload and a test crash |
 | 🔐 **Locked down** | One owner account · argon2id · TOTP 2FA + recovery codes · CSRF · rate limits & lockout · strict CSP · audit log |
-| 💾 **Simple ops** | One process, one SQLite file, nightly backups, data retention, health check |
+| 🔄 **One-click updates** | Every push builds a release. Your dashboard shows **"Update available"** — one click installs it, with backup and **automatic rollback** |
+| 💾 **Simple ops** | One small binary (no Node, no runtime), one SQLite file, nightly backups, data retention, health check |
 | 🌗 **Light & dark** | Light by default, one click for dark |
 
 ---
@@ -64,8 +67,9 @@ Go to `https://crash.example.com`, sign in, and scan the QR code with an authent
 **Done.** 🎉 Now [connect your first app](#-connect-an-android-app).
 
 > [!IMPORTANT]
-> **Forking it?** Replace `nourddinak` with your GitHub username in the command above
-> **and** in `DEFAULT_REPO` at the top of [`scripts/install.sh`](scripts/install.sh).
+> **Forking it?** Push to your fork's `main` once so GitHub Actions publishes a release, then replace `nourddinak`
+> with your GitHub username in the command above **and** in `DEFAULT_REPO` at the top of [`scripts/install.sh`](scripts/install.sh)
+> (or pass `--repo you/crashdash`). Your servers then get updates from your fork.
 
 <details>
 <summary><b>What the installer does</b></summary>
@@ -74,16 +78,16 @@ Go to `https://crash.example.com`, sign in, and scan the QR code with an authent
 
 | Step | Details |
 |---|---|
-| 1. Packages | Installs Node 22, Caddy, git and build tools — skips anything already installed |
-| 2. Code | Downloads CrashDash to `/opt/crashdash` and builds it |
+| 1. Packages | Installs Caddy and a few basics (curl, tar, openssl) — no compilers, no runtimes |
+| 2. Binary | Downloads the prebuilt binary for your CPU from the latest GitHub release, **verifies its SHA-256**, puts it in `/opt/crashdash` |
 | 3. User | Creates a locked-down `crashdash` system user |
 | 4. Config | Writes `/etc/crashdash/crashdash.env` with a fresh random `ENCRYPTION_KEY` |
-| 5. Service | Installs a hardened systemd service on a free random port, reachable from `127.0.0.1` only |
+| 5. Service | Installs a hardened systemd service on a free random port, reachable from `127.0.0.1` only, plus the one-click updater |
 | 6. HTTPS | Adds `/etc/caddy/crashdash.caddy` — Caddy gets the certificate automatically |
 | 7. Firewall | Opens 80/443 if `ufw` is active, then checks that your DNS points here |
 | 8. Account | Creates the owner account and prints your URL |
 
-Running it again is safe: it updates the code and keeps your config and data.
+Running it again is safe: it installs the latest release and keeps your config and data. It also upgrades old (Node.js) installs in place.
 
 </details>
 
@@ -100,9 +104,9 @@ Running it again is safe: it updates the code and keeps your config and data.
 | `--no-caddy` | Skip Caddy — use your own reverse proxy (nginx, Traefik, …) |
 | `--no-firewall` | Don't touch `ufw` |
 | `--no-admin` | Don't create the owner account now |
-| `--branch v1.2.0` | Install a specific branch or tag |
-| `--repo <git url>` | Install from another repository |
-| `--source <folder>` | Install from a local folder instead of git |
+| `--version v1.0.12` | Install a specific release (default: latest) |
+| `--repo you/crashdash` | Download releases from another repository (your fork) |
+| `--binary ./crashdash` | Install a binary you already have instead of downloading |
 | `--uninstall` | Remove CrashDash (keeps data) — add `--purge` to delete everything |
 
 Example with options:
@@ -114,20 +118,20 @@ curl -fsSL https://raw.githubusercontent.com/nourddinak/crashdash/main/scripts/i
 </details>
 
 <details>
-<summary><b>No GitHub? Install from a folder</b></summary>
+<summary><b>Server can't reach GitHub? Install a binary you copied</b></summary>
 
 <br>
 
-Copy the project to the server:
+Download `crashdash_linux_amd64.tar.gz` (or `arm64`) from the [releases page](https://github.com/nourddinak/crashdash/releases/latest) and copy it with `scripts/install.sh` to the server:
 
 ```bash
-scp -r crashdash root@YOUR_VPS_IP:/root/
+scp crashdash_linux_amd64.tar.gz scripts/install.sh root@YOUR_VPS_IP:/root/
 ```
 
 Then on the server:
 
 ```bash
-sudo bash /root/crashdash/scripts/install.sh --domain crash.example.com
+cd /root && tar -xzf crashdash_linux_amd64.tar.gz && sudo bash install.sh --binary ./crashdash --domain crash.example.com
 ```
 
 </details>
@@ -144,7 +148,9 @@ The installer adds one command, `crashdash`, for everything:
 | `crashdash logs` | Follow the live logs |
 | `crashdash restart` · `start` · `stop` | Control the service |
 | `crashdash url` · `version` | Show the dashboard URL / installed version |
-| `sudo crashdash update` | Backup → pull → rebuild → restart, **auto-rollback** if the new version is unhealthy |
+| `sudo crashdash update` | Install the latest release: download → verify → backup → swap → restart, **auto-rollback** if unhealthy |
+| `sudo crashdash update v1.0.12` | Install a specific release (also to go back) |
+| `sudo crashdash rollback` | Go back to the previously installed version |
 | `sudo crashdash config` | Edit settings, then restart |
 | `sudo crashdash backup` | Take a backup now |
 | `sudo crashdash backups` | List backups |
@@ -155,7 +161,7 @@ The installer adds one command, `crashdash`, for everything:
 | `sudo crashdash unlock` | Clear a login lockout |
 | `sudo crashdash send-test` | Send a fake crash to see it arrive live |
 
-**Update to the latest version**
+**Update to the latest version** (or click *Update* in the dashboard — see [Updates](#-updates))
 
 ```bash
 sudo crashdash update
@@ -164,13 +170,13 @@ sudo crashdash update
 **Uninstall** (keeps your data in `/var/lib/crashdash`)
 
 ```bash
-sudo bash /opt/crashdash/scripts/install.sh --uninstall
+curl -fsSL https://raw.githubusercontent.com/nourddinak/crashdash/main/scripts/install.sh | sudo bash -s -- --uninstall
 ```
 
 **Uninstall and delete everything** ⚠️
 
 ```bash
-sudo bash /opt/crashdash/scripts/install.sh --uninstall --purge
+curl -fsSL https://raw.githubusercontent.com/nourddinak/crashdash/main/scripts/install.sh | sudo bash -s -- --uninstall --purge
 ```
 
 ---
@@ -196,6 +202,38 @@ sudo bash /opt/crashdash/scripts/install.sh --uninstall --purge
 ```bash
 sudo crashdash send-test
 ```
+
+---
+
+## 🔄 Updates
+
+Every push to `main` runs the [Release workflow](.github/workflows/release.yml): it runs the tests, builds
+Linux binaries for **amd64** and **arm64**, and publishes them as a GitHub release (`v1.0.<build number>`)
+with a `checksums.txt`. Nothing is ever compiled on your server.
+
+**In the dashboard**
+
+1. CrashDash checks GitHub for a new release every 6 hours (or click ↻ in **Settings → Updates**).
+2. When there is one, the sidebar shows **Update to vX.Y.Z** and Settings shows the release notes.
+3. Click **Update** — the page shows the progress and reloads on the new version.
+
+**What happens when you click it**
+
+| Step | |
+|---|---|
+| 1 | The web app writes the wanted version to `/var/lib/crashdash/update/request` — that's all it can do |
+| 2 | A systemd path unit sees the file and runs `crashdash update` as root |
+| 3 | The updater only accepts a **newer** `vX.Y.Z` release from your configured repository |
+| 4 | Downloads it, **verifies the SHA-256**, checks the binary reports the right version |
+| 5 | Backs up the database, swaps the binary (keeps the old one), restarts |
+| 6 | If the new version isn't healthy within 30 s, it **rolls back automatically** |
+
+> [!TIP]
+> Bump the `VERSION` file (e.g. `1.0` → `1.1`) to start a new version series. Pushes that only change Markdown files don't make a release.
+> Run the workflow by hand from the **Actions** tab ("Release" → *Run workflow*).
+
+Prefer manual updates? Set `UPDATE_CHECK=false` to stop the checks, or leave `UPDATER` empty to hide the button
+and show the `sudo crashdash update` command instead.
 
 ---
 
@@ -228,6 +266,9 @@ sudo crashdash config
 | `BACKUP_KEEP` | `14` | Number of nightly backups to keep |
 | `BACKUP_HOUR` | `3` | Hour (0–23, server time) for the nightly backup |
 | `LOG_LEVEL` | `info` | `debug` · `info` · `warn` · `error` |
+| `UPDATE_REPO` | `nourddinak/crashdash` | GitHub repository whose releases are offered as updates |
+| `UPDATE_CHECK` | `true` | Check GitHub for new releases every 6 hours |
+| `UPDATER` | — | `systemd` enables the one-click update button (set by the installer) |
 
 ---
 
@@ -237,7 +278,7 @@ sudo crashdash config
 |---|---|---|
 | `POST /api/ingest/acra` | App ID : ingest key | ACRA `ReportFormat.JSON`, optional `Content-Encoding: gzip` |
 | `POST /api/mapping?versionCode=N&versionName=X` | App ID : upload token | Raw `mapping.txt`, optional gzip |
-| `GET /healthz` | — | Returns `{"ok":true}` |
+| `GET /healthz` | — | Returns `{"ok":true,"version":"v1.0.12"}` |
 
 **Upload a mapping file manually**
 
@@ -414,10 +455,10 @@ docker compose -f deploy/docker-compose.yml up -d --build
 4. Create the owner account:
 
 ```bash
-docker compose -f deploy/docker-compose.yml run --rm -it crashdash node dist/cli/create-admin.js
+docker compose -f deploy/docker-compose.yml run --rm -it crashdash create-admin
 ```
 
-Data is stored in `./data` on the host. To update, `git pull` and run step 3 again.
+Data is stored in `./data` on the host. To update, `git pull` and run step 3 again (the one-click updater is for the systemd install).
 
 </details>
 
@@ -426,27 +467,26 @@ Data is stored in `./data` on the host. To update, `git pull` and run step 3 aga
 
 <br>
 
-Requires Node 22+ and [Caddy](https://caddyserver.com/docs/install).
+Requires [Caddy](https://caddyserver.com/docs/install). Use `arm64` instead of `amd64` on ARM servers.
 
 ```bash
-sudo useradd --system --home /opt/crashdash --shell /usr/sbin/nologin crashdash
-sudo git clone https://github.com/nourddinak/crashdash.git /opt/crashdash
-cd /opt/crashdash
-sudo npm ci && sudo npm run build
-sudo cp .env.example .env && sudo chmod 600 .env
-sudo mkdir -p data && sudo chown -R crashdash:crashdash data .env
+sudo useradd --system --home /var/lib/crashdash --shell /usr/sbin/nologin crashdash
+sudo mkdir -p /opt/crashdash /etc/crashdash && sudo install -d -o crashdash -g crashdash -m 700 /var/lib/crashdash
+curl -fsSL https://github.com/nourddinak/crashdash/releases/latest/download/crashdash_linux_amd64.tar.gz | sudo tar -xz -C /opt/crashdash
+sudo cp /opt/crashdash/.env.example /etc/crashdash/crashdash.env
+sudo chown root:crashdash /etc/crashdash/crashdash.env && sudo chmod 640 /etc/crashdash/crashdash.env
 ```
 
-Edit `.env`: set `PUBLIC_URL` and paste the output of `openssl rand -base64 32` into `ENCRYPTION_KEY`.
+Edit the settings: set `PUBLIC_URL`, `DATA_DIR=/var/lib/crashdash`, and paste the output of `openssl rand -base64 32` into `ENCRYPTION_KEY`.
 
 ```bash
-sudo nano .env
+sudo nano /etc/crashdash/crashdash.env
 ```
 
 Create the owner account:
 
 ```bash
-sudo -u crashdash npm run create-admin
+sudo -u crashdash /opt/crashdash/crashdash --env /etc/crashdash/crashdash.env create-admin
 ```
 
 Install the service and Caddy config (edit the domain in `deploy/Caddyfile` first):
@@ -463,7 +503,7 @@ Check it:
 curl https://crash.example.com/healthz
 ```
 
-Account recovery in a manual install: `npm run create-admin -- --reset-password` · `--reset-2fa` · `--unlock`.
+Account recovery in a manual install: `crashdash --env FILE create-admin --reset-password` · `--reset-2fa` · `--unlock`.
 
 </details>
 
@@ -471,29 +511,26 @@ Account recovery in a manual install: `npm run create-admin -- --reset-password`
 
 ## 👩‍💻 Development
 
-```bash
-npm install
-```
+Needs [Go 1.26+](https://go.dev/dl/). No other tools: SQLite is pure Go (no cgo), and the web assets are embedded in the binary.
 
 ```bash
 cp .env.example .env
 ```
 
-In `.env` set `ENCRYPTION_KEY`, `PUBLIC_URL=http://localhost:3000` and `COOKIE_SECURE=false`, then:
+In `.env` set `ENCRYPTION_KEY` (`openssl rand -base64 32`), `PUBLIC_URL=http://localhost:3000` and `COOKIE_SECURE=false`, then:
 
 ```bash
-npm run dev
+go run . serve
 ```
 
-| Script | What it does |
+| Command | What it does |
 |---|---|
-| `npm run dev` | Start with auto-reload on http://localhost:3000 |
-| `npm test` | Run the test suite (auth/2FA, CSRF, ingest, grouping, regressions, retrace) |
-| `npm run typecheck` | Type-check without building |
-| `npm run build` | Compile to `dist/` |
-| `npm run create-admin` | Create / reset the owner account |
-| `npm run send-test-report -- --app ID --key KEY --package com.example.app` | Send fake crashes (`--count`, `--gzip`, `--version`, `--variant 0..3`, `--url`) |
-| `npm run backup` | Take a backup |
+| `go run . serve` | Start on http://localhost:3000 |
+| `go test ./...` | Run the tests (auth/2FA, CSRF, ingest, grouping, regressions, retrace, updates) |
+| `go run . create-admin` | Create / reset the owner account (`--reset-password`, `--reset-2fa`, `--unlock`) |
+| `go run . send-test --app ID --key KEY --package com.example.app` | Send fake crashes (`--count`, `--gzip`, `--version`, `--variant 0..3`, `--url`) |
+| `go run . backup` | Take a backup |
+| `go build -o crashdash .` | Build a binary (`GOOS=linux GOARCH=arm64` to cross-compile) |
 
 <details>
 <summary><b>Project layout</b></summary>
@@ -501,18 +538,19 @@ npm run dev
 <br>
 
 ```
-src/
-  index.ts          start-up: config, DB, server, nightly jobs
-  server.ts         Fastify app, security headers, CSRF, sessions
-  routes/           api (ingest/mapping), auth, dashboard, apps, settings, live (SSE)
-  crash/            ACRA parsing, fingerprinting, R8 retrace, storage
-  security/         crypto, TOTP, rate limits, auth
-  views/            server-rendered HTML + components
-  cli/              create-admin, backup, send-test-report
-public/             CSS, JS, SVG icons (no framework, strict CSP)
-deploy/             systemd unit, Caddyfiles, Docker Compose
-scripts/install.sh  one-command VPS installer + `crashdash` helper
-test/               node:test suite
+main.go, cli.go         commands: serve, create-admin, backup, send-test, version
+internal/crashdash/
+  server.go             HTTP server, security headers, CSRF, sessions
+  routes_*.go           api (ingest/mapping/live), auth, dashboard, apps, settings
+  acra.go, stacktrace.go, retrace.go, store.go   ACRA parsing, fingerprinting, R8 retrace, storage
+  auth.go, crypto.go, totp.go, ratelimit.go      security
+  updater.go            release checks + update requests
+  html.go, layout.go, components.go              server-rendered HTML
+  *_test.go             tests
+public/                 CSS, JS, SVG icons (embedded; no framework, strict CSP)
+deploy/                 systemd unit, Caddyfiles, Docker Compose
+scripts/install.sh      one-command VPS installer + `crashdash` helper + updater
+.github/workflows/      test → build → release on every push
 ```
 
 </details>
@@ -533,10 +571,11 @@ test/               node:test suite
 - **CSRF**: per-session token in every form + double-submit cookie on login + `Sec-Fetch-Site`/`Origin` check + `SameSite=Strict`.
 - **Lockout**: 5 failures lock the account for 15 min, plus 10 attempts / 15 min per IP. Locked accounts get the same answer whether the password is right or not.
 - **Headers**: strict CSP (`script-src 'self'`, no inline scripts or styles), HSTS on https, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
-- **Logging**: only method / URL / status. Report bodies, headers and credentials are never logged.
+- **Logging**: start-up, jobs and errors only. Requests, report bodies, headers and credentials are never logged; security events go to the audit log.
 - **Gzip bombs**: the size limit also applies after decompression.
 - **Privacy**: the ACRA installation ID is stored only as a hash (used to count distinct users).
 - **systemd hardening** (installer): `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`, and the app can only write its data folder.
+- **Updates**: the web app never runs anything as root — it can only drop a version number in a file. The root-side updater accepts only a newer `vX.Y.Z` from the configured repository, verifies the release's SHA-256 checksum, backs up first and rolls back if the new version fails its health check.
 
 </details>
 

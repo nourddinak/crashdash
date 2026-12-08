@@ -1,23 +1,22 @@
 # ---- build ----
-FROM node:22-bookworm-slim AS build
-WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci
-COPY tsconfig.json ./
-COPY src ./src
-RUN npm run build && npm prune --omit=dev
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG VERSION=docker
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /crashdash .
 
 # ---- run ----
-FROM node:22-bookworm-slim
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATA_DIR=/app/data TRUST_PROXY=uniquelocal
-WORKDIR /app
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/dist ./dist
-COPY package.json ./
-COPY public ./public
-RUN mkdir -p /app/data && chown -R node:node /app/data
-USER node
+FROM alpine:3.22
+RUN apk add --no-cache ca-certificates tzdata wget && adduser -D -H -u 10001 crashdash \
+ && mkdir -p /app/data && chown crashdash:crashdash /app/data
+COPY --from=build /crashdash /usr/local/bin/crashdash
+ENV HOST=0.0.0.0 PORT=3000 DATA_DIR=/app/data TRUST_PROXY=uniquelocal
+WORKDIR /app/data
+USER crashdash
 EXPOSE 3000
 VOLUME ["/app/data"]
-HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-CMD ["node", "dist/index.js"]
+HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://127.0.0.1:3000/healthz >/dev/null || exit 1
+ENTRYPOINT ["crashdash"]
+CMD ["serve"]

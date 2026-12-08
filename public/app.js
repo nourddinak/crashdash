@@ -156,6 +156,30 @@
     });
   });
 
+  // ---- Self-update progress (Settings → Updates) ----------------------------
+  const prog = document.getElementById('update-progress');
+  if (prog) {
+    const target = prog.dataset.target;
+    const msg = document.getElementById('update-msg');
+    const poll = async () => {
+      try {
+        const r = await fetch('/settings/update/status', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+        if (r.ok && (r.headers.get('content-type') || '').includes('json')) {
+          const j = await r.json();
+          if (j.version === target) { location.href = '/settings?m=update-done#updates'; return; }
+          if (j.status) {
+            msg.textContent = j.status.message;
+            if (j.status.state === 'failed') { location.href = '/settings#updates'; return; }
+          }
+        }
+      } catch (_) {
+        msg.textContent = 'Restarting…'; // the server is briefly down while it swaps versions
+      }
+      setTimeout(poll, 2000);
+    };
+    setTimeout(poll, 2000);
+  }
+
   // ---- Live updates (Server-Sent Events) -----------------------------------
   if (document.body.dataset.live !== '1' || !window.EventSource) return;
   const live = document.getElementById('live');

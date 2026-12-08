@@ -1,10 +1,12 @@
-node_modules/
-dist/
 data/
 backups/
+build/
+dist/
 .env
 *.db
 *.db-wal
 *.db-shm
+*.exe
+/crashdash
 .claude/
 *.log

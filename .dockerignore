@@ -1,7 +1,11 @@
-node_modules
-dist
 data
 backups
+dist
+build
+node_modules
 .env
 .git
-test
+.github
+.claude
+*.exe
+*.db

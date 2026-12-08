@@ -1,4 +1,4 @@
-# /etc/caddy/Caddyfile — Caddy on the same host as the Node process (systemd setup).
+# /etc/caddy/Caddyfile — Caddy on the same host as CrashDash (systemd setup).
 # Caddy gets and renews the HTTPS certificate automatically.
 # (Caddy redacts Authorization and Cookie headers in its access logs by default.)
 crash.example.com {
