@@ -203,7 +203,7 @@ fetch_code() {
     fi
     ok "Copied from $SOURCE"
   else
-    [[ "$REPO" != *nourddinak* ]] || die "No repository set. Push CrashDash to GitHub and set DEFAULT_REPO in scripts/install.sh, or pass --repo URL / --source DIR."
+    [[ "$REPO" != *YOUR_GITHUB_USER* ]] || die "No repository set. Push CrashDash to GitHub and set DEFAULT_REPO in scripts/install.sh, or pass --repo URL / --source DIR."
     if [ -d "$APP_DIR/.git" ]; then
       git -C "$APP_DIR" fetch --quiet --tags origin
       git -C "$APP_DIR" checkout --quiet "$BRANCH"
