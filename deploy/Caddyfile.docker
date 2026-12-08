@@ -1,0 +1,6 @@
+crash.example.com {
+	request_body {
+		max_size 160MB
+	}
+	reverse_proxy crashdash:3000
+}

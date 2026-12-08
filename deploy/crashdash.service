@@ -1,0 +1,33 @@
+# /etc/systemd/system/crashdash.service
+[Unit]
+Description=CrashDash crash dashboard
+After=network.target
+
+[Service]
+Type=simple
+User=crashdash
+Group=crashdash
+WorkingDirectory=/opt/crashdash
+EnvironmentFile=/opt/crashdash/.env
+ExecStart=/usr/bin/node /opt/crashdash/dist/index.js
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/crashdash/data
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

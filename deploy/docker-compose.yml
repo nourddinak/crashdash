@@ -1,0 +1,33 @@
+# Run from the project root:  docker compose -f deploy/docker-compose.yml up -d --build
+services:
+  crashdash:
+    build: ..
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      HOST: 0.0.0.0
+      DATA_DIR: /app/data
+      TRUST_PROXY: uniquelocal
+    volumes:
+      - ../data:/app/data
+    # Not published on the host: only Caddy can reach it.
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile.docker:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - crashdash
+
+volumes:
+  caddy_data:
+  caddy_config:

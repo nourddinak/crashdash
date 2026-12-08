@@ -1,0 +1,9 @@
+# /etc/caddy/Caddyfile — Caddy on the same host as the Node process (systemd setup).
+# Caddy gets and renews the HTTPS certificate automatically.
+# (Caddy redacts Authorization and Cookie headers in its access logs by default.)
+crash.example.com {
+	request_body {
+		max_size 160MB
+	}
+	reverse_proxy 127.0.0.1:3000
+}

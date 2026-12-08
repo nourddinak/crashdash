@@ -1,0 +1,37 @@
+{
+  "name": "crashdash",
+  "version": "1.0.0",
+  "description": "Private, self-hosted crash dashboard for Android apps using ACRA",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "create-admin": "node dist/cli/create-admin.js",
+    "backup": "node dist/cli/backup.js",
+    "send-test-report": "node dist/cli/send-test-report.js"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/formbody": "^9.0.2",
+    "@fastify/static": "^11.0.0",
+    "argon2": "^0.45.2",
+    "better-sqlite3": "^13.2.0",
+    "fastify": "^5.12.8",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.11",
+    "@types/qrcode": "^1.5.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
