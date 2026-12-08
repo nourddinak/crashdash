@@ -15,7 +15,7 @@
 #   --domain NAME     domain pointing at this server (required unless --no-caddy)
 #   --email ADDRESS   email for Let's Encrypt expiry notices (optional)
 #   --no-caddy        don't install/configure Caddy (you run your own reverse proxy)
-#   --port N          local port for CrashDash (default 3000, only reachable from this machine)
+#   --port N          local port for CrashDash (default: a random free port, only reachable from this machine)
 #   --repo URL        git repository to install from (default below, or CRASHDASH_REPO)
 #   --branch NAME     git branch or tag (default main)
 #   --source DIR      install from a local directory instead of git
@@ -47,7 +47,7 @@ NODE_MAJOR=22
 DOMAIN=""
 EMAIL=""
 USE_CADDY=1
-PORT=3000
+PORT=""
 REPO="${CRASHDASH_REPO:-$DEFAULT_REPO}"
 BRANCH="main"
 SOURCE=""
@@ -94,7 +94,7 @@ parse_args() {
       *) die "Unknown option: $1 (see --help)" ;;
     esac
   done
-  [[ "$PORT" =~ ^[0-9]+$ ]] || die "--port must be a number"
+  if [ -n "$PORT" ]; then [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "--port must be a number between 1 and 65535"; fi
   DOMAIN="${DOMAIN#http://}"; DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN%%/*}"
   if [ -n "$DOMAIN" ] && ! [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then die "Invalid domain: $DOMAIN"; fi
   # Running from a checkout? Use it as the source automatically.
@@ -230,9 +230,46 @@ build_app() {
   ok "Built"
 }
 
+# True when something is already listening on 127.0.0.1/0.0.0.0/:: at that TCP port.
+port_in_use() {
+  local p="$1"
+  if have ss; then
+    ss -Hltn "sport = :$p" 2>/dev/null | grep -q .
+  else
+    (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null
+  fi
+}
+
+port_owner() { have ss && ss -Hltnp "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -n1 | cut -d'"' -f2; }
+
+# Picks the port: --port if given (must be free), else the one already in the settings if it is
+# still free, else a random free port between 20000 and 39999.
+choose_port() {
+  # Our own service may hold the old port; stop it so it doesn't count as "taken".
+  systemctl stop crashdash >/dev/null 2>&1 || true
+  local current="" p i
+  [ -f "$ENV_FILE" ] && current="$(sed -n 's/^PORT=//p' "$ENV_FILE" | head -n1)"
+  if [ -n "$PORT" ]; then
+    if port_in_use "$PORT"; then
+      die "Port $PORT is already used by another program ($(port_owner "$PORT" || echo unknown)). Pick another with --port, or leave --port out to get a free one automatically."
+    fi
+    return 0
+  fi
+  if [ -n "$current" ] && ! port_in_use "$current"; then PORT="$current"; return 0; fi
+  for i in $(seq 1 100); do
+    p=$(( 20000 + (RANDOM * 32768 + RANDOM) % 20000 ))
+    if ! port_in_use "$p"; then
+      [ -n "$current" ] && info "Port $current is taken by another program ($(port_owner "$current" || echo unknown)) — moving CrashDash to $p"
+      PORT="$p"; return 0
+    fi
+  done
+  die "Could not find a free port. Pass one with --port N."
+}
+
 write_env() {
   step "Writing settings"
   local url
+  choose_port
   if [ -n "$DOMAIN" ]; then url="https://$DOMAIN"; else url="http://127.0.0.1:$PORT"; fi
   if [ ! -f "$ENV_FILE" ]; then
     umask 027
@@ -256,12 +293,13 @@ EOF
     chown root:"$APP_USER" "$ENV_FILE"; chmod 0640 "$ENV_FILE"
     ok "Created $ENV_FILE (new encryption key generated)"
   else
-    # Keep the existing file (and its encryption key); only update the address/port if given.
+    # Keep the existing file (and its encryption key); only update the address and port.
     if [ -n "$DOMAIN" ]; then sed -i "s#^PUBLIC_URL=.*#PUBLIC_URL=$url#" "$ENV_FILE"; fi
     sed -i "s#^PORT=.*#PORT=$PORT#" "$ENV_FILE"
     ok "Kept existing settings in $ENV_FILE"
   fi
   PORT="$(sed -n 's/^PORT=//p' "$ENV_FILE" | head -n1)"
+  ok "CrashDash will listen on 127.0.0.1:$PORT"
 }
 
 write_service() {

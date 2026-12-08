@@ -78,7 +78,7 @@ Go to `https://crash.example.com`, sign in, and scan the QR code with an authent
 | 2. Code | Downloads CrashDash to `/opt/crashdash` and builds it |
 | 3. User | Creates a locked-down `crashdash` system user |
 | 4. Config | Writes `/etc/crashdash/crashdash.env` with a fresh random `ENCRYPTION_KEY` |
-| 5. Service | Installs a hardened systemd service listening on `127.0.0.1` only |
+| 5. Service | Installs a hardened systemd service on a free random port, reachable from `127.0.0.1` only |
 | 6. HTTPS | Adds `/etc/caddy/crashdash.caddy` — Caddy gets the certificate automatically |
 | 7. Firewall | Opens 80/443 if `ufw` is active, then checks that your DNS points here |
 | 8. Account | Creates the owner account and prints your URL |
@@ -96,7 +96,7 @@ Running it again is safe: it updates the code and keeps your config and data.
 |---|---|
 | `--domain crash.example.com` | Domain to serve on (asked interactively if missing) |
 | `--email you@example.com` | Contact email for Let's Encrypt |
-| `--port 3000` | Local port for the app |
+| `--port 4000` | Local port for the app (default: a random free port — never clashes with your other apps) |
 | `--no-caddy` | Skip Caddy — use your own reverse proxy (nginx, Traefik, …) |
 | `--no-firewall` | Don't touch `ufw` |
 | `--no-admin` | Don't create the owner account now |
@@ -211,7 +211,7 @@ sudo crashdash config
 |---|---|---|
 | `PUBLIC_URL` | — | Public HTTPS address, e.g. `https://crash.example.com` |
 | `ENCRYPTION_KEY` | — | 32 random bytes (base64). Encrypts 2FA secrets. **Back it up!** |
-| `HOST` / `PORT` | `127.0.0.1` / `3000` | Where the app listens |
+| `HOST` / `PORT` | `127.0.0.1` / `3000` | Where the app listens (the installer picks a free random port) |
 | `DATA_DIR` | `./data` | Database location (installer: `/var/lib/crashdash`) |
 | `BACKUP_DIR` | `$DATA_DIR/backups` | Backup location |
 | `TRUST_PROXY` | `loopback` | Proxies allowed to set `X-Forwarded-For` (`uniquelocal` in Docker) |
