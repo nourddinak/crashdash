@@ -54,7 +54,7 @@ At your DNS provider, add an **A record** — e.g. `crash.example.com → your V
 ### 2 · Run the installer on the VPS
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nourddinak/crashdash/main/scripts/install.sh | sudo bash -s -- --domain crash.example.com
+curl -fsSL https://github.com/nourddinak/crashdash/releases/latest/download/install.sh | sudo bash -s -- --domain crash.example.com
 ```
 
 It asks you for an owner username and password at the end.
@@ -112,7 +112,7 @@ Running it again is safe: it installs the latest release and keeps your config a
 Example with options:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nourddinak/crashdash/main/scripts/install.sh | sudo bash -s -- --domain crash.example.com --email you@example.com
+curl -fsSL https://github.com/nourddinak/crashdash/releases/latest/download/install.sh | sudo bash -s -- --domain crash.example.com --email you@example.com
 ```
 
 </details>
@@ -170,13 +170,13 @@ sudo crashdash update
 **Uninstall** (keeps your data in `/var/lib/crashdash`)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nourddinak/crashdash/main/scripts/install.sh | sudo bash -s -- --uninstall
+curl -fsSL https://github.com/nourddinak/crashdash/releases/latest/download/install.sh | sudo bash -s -- --uninstall
 ```
 
 **Uninstall and delete everything** ⚠️
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nourddinak/crashdash/main/scripts/install.sh | sudo bash -s -- --uninstall --purge
+curl -fsSL https://github.com/nourddinak/crashdash/releases/latest/download/install.sh | sudo bash -s -- --uninstall --purge
 ```
 
 ---

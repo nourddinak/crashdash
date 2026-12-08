@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CrashDash installer — one command on a fresh Ubuntu/Debian VPS:
 #
-#   curl -fsSL https://raw.githubusercontent.com/nourddinak/crashdash/main/scripts/install.sh | sudo bash -s -- --domain crash.example.com
+#   curl -fsSL https://github.com/nourddinak/crashdash/releases/latest/download/install.sh | sudo bash -s -- --domain crash.example.com
 #
 # It downloads the prebuilt CrashDash binary from the latest GitHub release (checksum-verified;
 # nothing is compiled on your server), installs a hardened systemd service, Caddy with automatic
@@ -572,7 +572,7 @@ case "$cmd" in
   uninstall)
     need_root uninstall
     echo "Run the installer with --uninstall (add --purge to delete data):"
-    echo "  curl -fsSL https://raw.githubusercontent.com/$(setting UPDATE_REPO)/main/scripts/install.sh | sudo bash -s -- --uninstall" ;;
+    echo "  curl -fsSL https://github.com/$(setting UPDATE_REPO)/releases/latest/download/install.sh | sudo bash -s -- --uninstall" ;;
   help|*)
     cat <<'EOF'
 crashdash — manage CrashDash
